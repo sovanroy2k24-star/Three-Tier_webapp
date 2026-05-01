@@ -1,0 +1,41 @@
+# ── Stage 1: Build ──────────────────────────────────────────────────────────
+FROM golang:1.22-alpine AS builder
+
+# Install build dependencies
+RUN apk add --no-cache git ca-certificates tzdata
+
+WORKDIR /app
+
+# Copy go module files first (layer caching)
+COPY backend/go.mod backend/go.sum ./
+
+RUN go mod download
+
+# Copy the entire backend source
+COPY backend/ .
+
+# Build the binary
+RUN CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build \
+    -ldflags="-w -s" \
+    -o /app/server \
+    ./main.go
+
+# ── Stage 2: Runtime ─────────────────────────────────────────────────────────
+FROM alpine:3.19
+
+RUN apk add --no-cache ca-certificates tzdata
+
+WORKDIR /app
+
+# Copy the compiled binary
+COPY --from=builder /app/server .
+
+# Copy frontend static files so Go can serve them
+COPY frontend/ ./frontend/
+
+EXPOSE 8080
+
+HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
+  CMD wget -qO- http://localhost:8080/health || exit 1
+
+CMD ["./server"]
